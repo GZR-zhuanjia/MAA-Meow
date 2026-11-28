@@ -953,7 +953,7 @@ fun BackgroundTaskView(
                                                 up -> slots.release(pointerId)
                                                 else -> slots.indexOf(pointerId)
                                             }
-                                            if (PreviewTouchDiagnostics.isEnabled()) {
+                                            if (PreviewTouchDiagnostics.isEnabled(appSettingsManager.debugMode.value)) {
                                                 val action = when {
                                                     down -> "Down"
                                                     up -> "Up"
@@ -980,7 +980,7 @@ fun BackgroundTaskView(
                                 }
                             } finally {
                                 // 预览退出时仍按着的手指由远端整体 CANCEL
-                                if (PreviewTouchDiagnostics.isEnabled()) {
+                                if (PreviewTouchDiagnostics.isEnabled(appSettingsManager.debugMode.value)) {
                                     PreviewTouchDiagnostics.log("ui action=Cancel uptimeMs=${SystemClock.uptimeMillis()}")
                                 }
                                 viewModel.onTouchCancel()

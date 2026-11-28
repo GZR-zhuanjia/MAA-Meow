@@ -12,8 +12,8 @@ public final class PreviewTouchDiagnostics {
     private PreviewTouchDiagnostics() {
     }
 
-    public static boolean isEnabled() {
-        return BuildConfig.DEBUG && Log.isLoggable(TAG, Log.DEBUG);
+    public static boolean isEnabled(boolean debugMode) {
+        return BuildConfig.DEBUG && (debugMode || Log.isLoggable(TAG, Log.DEBUG));
     }
 
     /** VERBOSE also waits for the Android injection result on manual UP events. */
@@ -22,6 +22,6 @@ public final class PreviewTouchDiagnostics {
     }
 
     public static void log(String message) {
-        Log.d(TAG, message);
+        Log.i(TAG, message);
     }
 }

@@ -91,6 +91,7 @@ class RemoteServiceImpl : RemoteService.Stub() {
     private val virtualDisplayMode = AtomicInteger(DisplayMode.PRIMARY)
     /** 同一进程内 setup 幂等：成功后再调直接返回 OK，失败则下次重试 */
     private var setup = false
+    @Volatile private var previewTouchDebugMode = false
     private val coreData = CoreDataStore()
 
     // 主屏真实触摸会占满全局 userActivity 节流，预览或任务期间单独给 VD 续命
@@ -152,6 +153,7 @@ class RemoteServiceImpl : RemoteService.Stub() {
     override fun pid(): Int = Process.myPid()
 
     override fun setup(userDir: String?, isDebug: Boolean): Int {
+        previewTouchDebugMode = isDebug
         if (setup) return SetupResult.OK
         RemoteBootTrace.mark("SETUP_BEGIN")
         // 清上一实例可能残留的断网规则，同步执行先于业务 AIDL
@@ -385,7 +387,7 @@ class RemoteServiceImpl : RemoteService.Stub() {
         contact: Int,
         inject: (displayId: Int, trace: Boolean) -> Unit,
     ) {
-        val trace = PreviewTouchDiagnostics.isEnabled()
+        val trace = PreviewTouchDiagnostics.isEnabled(previewTouchDebugMode)
         val mode = virtualDisplayMode.get()
         val displayId = if (mode == DisplayMode.PRIMARY) {
             DefaultDisplayConfig.DISPLAY_NONE
