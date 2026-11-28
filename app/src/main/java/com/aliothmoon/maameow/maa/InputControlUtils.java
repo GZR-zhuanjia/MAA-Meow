@@ -89,19 +89,47 @@ public final class InputControlUtils {
     /**
      * reportIndex 为本次事件发生变化的手指，触控预览只上报这一根
      */
-    private static boolean inject(MotionEvent event, int displayId, int mode, int reportIndex) {
+    private static boolean inject(MotionEvent event, int displayId, int mode, int reportIndex,
+                                  boolean trace) {
         try {
             if (!setDisplayId(event, displayId)) {
+                if (trace) {
+                    PreviewTouchDiagnostics.log("inject stage=setDisplayId action="
+                            + MotionEvent.actionToString(event.getAction()) + " displayId=" + displayId
+                            + " eventMs=" + event.getEventTime() + " result=false");
+                }
                 return false;
             }
             // 触控预览只画虚拟屏；主屏不上报，解锁回放的轨迹等价于凭证
             if (displayId != Display.DEFAULT_DISPLAY) {
                 notifyTouchCallback(event, reportIndex);
             }
-            return getManager().injectInputEvent(event, mode);
+            long start = trace ? SystemClock.uptimeMillis() : 0;
+            boolean ok = getManager().injectInputEvent(event, mode);
+            if (trace) {
+                long callMs = SystemClock.uptimeMillis() - start;
+                logInjection(event, displayId, mode, reportIndex, start, callMs, ok);
+            }
+            return ok;
         } finally {
             event.recycle();
         }
+    }
+
+    private static void logInjection(MotionEvent event, int displayId, int mode, int reportIndex,
+                                     long start, long callMs, boolean ok) {
+        String pointer = "";
+        if (event.getActionMasked() != MotionEvent.ACTION_CANCEL) {
+            pointer = " contact=" + event.getPointerId(reportIndex)
+                    + " virtual=(" + event.getX(reportIndex) + ',' + event.getY(reportIndex) + ')'
+                    + " pressure=" + event.getPressure(reportIndex) + " size=" + event.getSize(reportIndex);
+        }
+        PreviewTouchDiagnostics.log("inject action=" + MotionEvent.actionToString(event.getAction())
+                + " displayId=" + displayId + " downMs=" + event.getDownTime()
+                + " eventMs=" + event.getEventTime()
+                + " gestureAgeMs=" + (event.getEventTime() - event.getDownTime())
+                + " mode=" + mode + " callAtMs=" + start + " callMs=" + callMs + " result=" + ok
+                + " pointerCount=" + event.getPointerCount() + pointer);
     }
 
     public static void setTouchCallback(ITouchEventCallback callback) {
@@ -145,20 +173,18 @@ public final class InputControlUtils {
     /**
      * 清空系统侧触控槽位
      */
-    private static void cancelGesture(int displayId) {
+    private static void cancelGesture(int displayId, boolean trace) {
         if (!slots.isEmpty()) {
             MotionEvent cancel = obtainEvent(slots, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, -1);
-            inject(cancel, displayId, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC, 0);
+            inject(cancel, displayId, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC, 0, trace);
         }
         slots = Collections.emptyList();
     }
 
-    private static boolean injectStep(TouchPointerSequence.Step step, int displayId) {
-        if (!step.getOk()) {
-            return false;
-        }
+    private static boolean injectStep(TouchPointerSequence.Step step, int displayId, boolean trace) {
         if (step.getCancelFirst()) {
-            cancelGesture(displayId);
+            if (trace) PreviewTouchDiagnostics.log("plan cancelPrevious=true displayId=" + displayId);
+            cancelGesture(displayId, trace);
         }
         long now = SystemClock.uptimeMillis();
         if (slots.isEmpty()) {
@@ -176,12 +202,15 @@ public final class InputControlUtils {
                 : masked == TouchPointerSequence.ACTION_POINTER_UP ? without(pointers, index) : pointers;
 
         // DOWN 必须 WAIT_FOR_FINISH，确保起始状态被系统接收
+        int mode = InputManager.INJECT_INPUT_EVENT_MODE_ASYNC;
+        if (isDown) {
+            mode = InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH;
+        } else if (isUp && trace && PreviewTouchDiagnostics.waitForUpResult()) {
+            mode = InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_RESULT;
+        }
         boolean ok = inject(
                 obtainEvent(pointers, now, encodeAction(masked, index), isUp ? index : -1),
-                displayId,
-                isDown ? InputManager.INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH
-                        : InputManager.INJECT_INPUT_EVENT_MODE_ASYNC,
-                index);
+                displayId, mode, index, trace);
         // 未送达则槽位不动；之后同 contact 再按下会先整体 CANCEL 自愈
         if (ok) {
             slots = next;
@@ -190,27 +219,45 @@ public final class InputControlUtils {
     }
 
     private static synchronized boolean apply(TouchPointerSequence.Kind kind, int x, int y, int contact,
-                                              int displayId) {
-        return injectStep(TouchPointerSequence.INSTANCE.plan(kind, slots, contact, x, y), displayId);
+                                              int displayId, boolean trace) {
+        TouchPointerSequence.Step step = TouchPointerSequence.INSTANCE.plan(kind, slots, contact, x, y);
+        if (!step.getOk()) {
+            if (trace) {
+                PreviewTouchDiagnostics.log("plan rejected action=" + kind + " contact=" + contact
+                        + " displayId=" + displayId + " virtual=(" + x + ',' + y + ')'
+                        + " activePointers=" + slots.size());
+            }
+            return false;
+        }
+        return injectStep(step, displayId, trace);
     }
 
     public static boolean down(int x, int y, int contact, int displayId) {
-        return apply(TouchPointerSequence.Kind.Down, x, y, contact, displayId);
+        return apply(TouchPointerSequence.Kind.Down, x, y, contact, displayId, false);
     }
 
     public static boolean move(int x, int y, int contact, int displayId) {
-        return apply(TouchPointerSequence.Kind.Move, x, y, contact, displayId);
+        return apply(TouchPointerSequence.Kind.Move, x, y, contact, displayId, false);
     }
 
     public static boolean up(int x, int y, int contact, int displayId) {
-        return apply(TouchPointerSequence.Kind.Up, x, y, contact, displayId);
+        return apply(TouchPointerSequence.Kind.Up, x, y, contact, displayId, false);
+    }
+
+    public static void previewTouch(TouchPointerSequence.Kind kind, int x, int y, int contact,
+                                       int displayId, boolean trace) {
+        apply(kind, x, y, contact, displayId, trace);
     }
 
     /**
      * 整体取消当前手势，仍按着的手指全部释放
      */
     public static synchronized void cancel(int displayId) {
-        cancelGesture(displayId);
+        cancelGesture(displayId, false);
+    }
+
+    public static synchronized void cancelPreview(int displayId, boolean trace) {
+        cancelGesture(displayId, trace);
     }
 
     public static boolean keyDown(int keyCode, int displayId) {

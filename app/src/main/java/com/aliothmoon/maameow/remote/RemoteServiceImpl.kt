@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.os.SystemClock
 import android.view.Surface
 import androidx.core.graphics.scale
 import com.aliothmoon.maameow.ITouchEventCallback
@@ -18,6 +19,8 @@ import com.aliothmoon.maameow.constant.MaaFiles
 import com.aliothmoon.maameow.constant.VirtualDisplayBackendMode
 import com.aliothmoon.maameow.maa.DriverClass
 import com.aliothmoon.maameow.maa.InputControlUtils
+import com.aliothmoon.maameow.maa.PreviewTouchDiagnostics
+import com.aliothmoon.maameow.maa.TouchPointerSequence
 import com.aliothmoon.maameow.remote.internal.ActivityUtils
 import com.aliothmoon.maameow.remote.internal.BackgroundDisplay
 import com.aliothmoon.maameow.remote.internal.CoreDataStore
@@ -358,36 +361,44 @@ class RemoteServiceImpl : RemoteService.Stub() {
         InputControlUtils.setTouchCallback(callback)
     }
 
-    override fun touchDown(x: Int, y: Int, contact: Int) {
-        if (virtualDisplayMode.get() == DisplayMode.PRIMARY) return
-        val displayId = BackgroundDisplay.displayId()
-        if (displayId != DefaultDisplayConfig.DISPLAY_NONE) {
-            InputControlUtils.down(x, y, contact, displayId)
-        }
-    }
+    override fun touchDown(x: Int, y: Int, contact: Int) =
+        injectPreviewTouch(TouchPointerSequence.Kind.Down, x, y, contact)
 
-    override fun touchMove(x: Int, y: Int, contact: Int) {
-        if (virtualDisplayMode.get() == DisplayMode.PRIMARY) return
-        val displayId = BackgroundDisplay.displayId()
-        if (displayId != DefaultDisplayConfig.DISPLAY_NONE) {
-            InputControlUtils.move(x, y, contact, displayId)
-        }
-    }
+    override fun touchMove(x: Int, y: Int, contact: Int) =
+        injectPreviewTouch(TouchPointerSequence.Kind.Move, x, y, contact)
 
-    override fun touchUp(x: Int, y: Int, contact: Int) {
-        if (virtualDisplayMode.get() == DisplayMode.PRIMARY) return
-        val displayId = BackgroundDisplay.displayId()
-        if (displayId != DefaultDisplayConfig.DISPLAY_NONE) {
-            InputControlUtils.up(x, y, contact, displayId)
-        }
-    }
+    override fun touchUp(x: Int, y: Int, contact: Int) =
+        injectPreviewTouch(TouchPointerSequence.Kind.Up, x, y, contact)
 
-    override fun touchCancel() {
-        if (virtualDisplayMode.get() == DisplayMode.PRIMARY) return
-        val displayId = BackgroundDisplay.displayId()
-        if (displayId != DefaultDisplayConfig.DISPLAY_NONE) {
-            InputControlUtils.cancel(displayId)
+    override fun touchCancel() =
+        withPreviewTouchDisplay("Cancel", -1) { displayId, trace ->
+            InputControlUtils.cancelPreview(displayId, trace)
         }
+
+    private fun injectPreviewTouch(kind: TouchPointerSequence.Kind, x: Int, y: Int, contact: Int) =
+        withPreviewTouchDisplay(kind.name, contact) { displayId, trace ->
+            InputControlUtils.previewTouch(kind, x, y, contact, displayId, trace)
+        }
+
+    private inline fun withPreviewTouchDisplay(
+        action: String,
+        contact: Int,
+        inject: (displayId: Int, trace: Boolean) -> Unit,
+    ) {
+        val trace = PreviewTouchDiagnostics.isEnabled()
+        val mode = virtualDisplayMode.get()
+        val displayId = if (mode == DisplayMode.PRIMARY) {
+            DefaultDisplayConfig.DISPLAY_NONE
+        } else {
+            BackgroundDisplay.displayId()
+        }
+        if (trace) {
+            PreviewTouchDiagnostics.log(
+                "remote action=$action uptimeMs=${SystemClock.uptimeMillis()} contact=$contact " +
+                    "displayMode=$mode displayId=$displayId"
+            )
+        }
+        if (displayId != DefaultDisplayConfig.DISPLAY_NONE) inject(displayId, trace)
     }
 
     override fun injectText(text: String?): Int {

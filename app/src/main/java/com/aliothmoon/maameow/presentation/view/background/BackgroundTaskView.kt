@@ -114,6 +114,7 @@ import com.aliothmoon.maameow.domain.service.UnifiedStateDispatcher
 import com.aliothmoon.maameow.domain.state.MaaExecutionState
 import com.aliothmoon.maameow.manager.PermissionManager
 import com.aliothmoon.maameow.overlay.screensaver.ScreenSaverOverlayManager
+import com.aliothmoon.maameow.maa.PreviewTouchDiagnostics
 import com.aliothmoon.maameow.presentation.LocalInputFocusManager
 import com.aliothmoon.maameow.presentation.components.AdaptiveTaskPromptDialog
 import com.aliothmoon.maameow.presentation.components.PanelPromptDialog
@@ -944,31 +945,34 @@ fun BackgroundTaskView(
                                             if (!down && !up && !change.positionChangedIgnoreConsumed()) continue
 
                                             // 画面外按下忽略；拖出画面钳到边缘，保证抬起送达
-                                            val point = viewToVirtualDisplay(
-                                                change.position,
-                                                size,
-                                                displayResolution
-                                            )
+                                            val resolution = displayResolution
+                                            val point = viewToVirtualDisplay(change.position, size, resolution)
                                             val (x, y) = point.offset
+                                            val contact = when {
+                                                down -> if (point.inside) slots.acquire(pointerId) else -1
+                                                up -> slots.release(pointerId)
+                                                else -> slots.indexOf(pointerId)
+                                            }
+                                            if (PreviewTouchDiagnostics.isEnabled()) {
+                                                val action = when {
+                                                    down -> "Down"
+                                                    up -> "Up"
+                                                    else -> "Move"
+                                                }
+                                                PreviewTouchDiagnostics.log(
+                                                    "ui action=$action uptimeMs=${SystemClock.uptimeMillis()} " +
+                                                        "sampleMs=${change.uptimeMillis} pointerId=$pointerId contact=$contact " +
+                                                        "raw=${change.position} previous=${change.previousPosition} " +
+                                                        "virtual=($x,$y) inside=${point.inside} consumed=${change.isConsumed} " +
+                                                        "view=${size.width}x${size.height} " +
+                                                        "buffer=${resolution.width}x${resolution.height}"
+                                                )
+                                            }
+                                            if (contact < 0) continue
                                             when {
-                                                down -> {
-                                                    if (!point.inside) continue
-                                                    val contact = slots.acquire(pointerId)
-                                                    if (contact < 0) continue
-                                                    viewModel.onTouchDown(x, y, contact)
-                                                }
-
-                                                up -> {
-                                                    val contact = slots.release(pointerId)
-                                                    if (contact < 0) continue
-                                                    viewModel.onTouchUp(x, y, contact)
-                                                }
-
-                                                else -> {
-                                                    val contact = slots.indexOf(pointerId)
-                                                    if (contact < 0) continue
-                                                    viewModel.onTouchMove(x, y, contact)
-                                                }
+                                                down -> viewModel.onTouchDown(x, y, contact)
+                                                up -> viewModel.onTouchUp(x, y, contact)
+                                                else -> viewModel.onTouchMove(x, y, contact)
                                             }
                                             change.consume()
                                         }
@@ -976,6 +980,9 @@ fun BackgroundTaskView(
                                 }
                             } finally {
                                 // 预览退出时仍按着的手指由远端整体 CANCEL
+                                if (PreviewTouchDiagnostics.isEnabled()) {
+                                    PreviewTouchDiagnostics.log("ui action=Cancel uptimeMs=${SystemClock.uptimeMillis()}")
+                                }
                                 viewModel.onTouchCancel()
                             }
                         },
