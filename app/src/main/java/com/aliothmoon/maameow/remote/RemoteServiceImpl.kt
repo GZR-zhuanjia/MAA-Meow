@@ -377,6 +377,9 @@ class RemoteServiceImpl : RemoteService.Stub() {
             InputControlUtils.cancelPreview(displayId, trace)
         }
 
+    override fun getPreviewTouchLogs(): List<PreviewTouchLogEntry> =
+        PreviewTouchDiagnostics.snapshot()
+
     private fun injectPreviewTouch(kind: TouchPointerSequence.Kind, x: Int, y: Int, contact: Int) =
         withPreviewTouchDisplay(kind.name, contact) { displayId, trace ->
             InputControlUtils.previewTouch(kind, x, y, contact, displayId, trace)

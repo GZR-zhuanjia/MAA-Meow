@@ -7,6 +7,7 @@ import com.aliothmoon.maameow.ITouchEventCallback;
 import com.aliothmoon.maameow.MaaCoreService;
 import com.aliothmoon.maameow.remote.PermissionGrantRequest;
 import com.aliothmoon.maameow.remote.PermissionStateInfo;
+import com.aliothmoon.maameow.remote.PreviewTouchLogEntry;
 import com.aliothmoon.maameow.remote.ProcessExitRecord;
 import com.aliothmoon.maameow.remote.VirtualDisplayStatus;
 import com.aliothmoon.maameow.remote.WakeOutcome;
@@ -155,4 +156,6 @@ interface RemoteService {
     int injectText(String text) = 67;
 
     boolean sendKey(int keyCode, int metaState) = 68;
+
+    List<PreviewTouchLogEntry> getPreviewTouchLogs() = 69;
 }

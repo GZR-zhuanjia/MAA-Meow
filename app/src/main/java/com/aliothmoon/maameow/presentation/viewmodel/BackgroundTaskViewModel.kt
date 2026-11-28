@@ -1,6 +1,7 @@
 package com.aliothmoon.maameow.presentation.viewmodel
 
 import android.content.Context
+import android.os.RemoteException
 import android.view.Surface
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -35,11 +36,13 @@ import com.aliothmoon.maameow.domain.usecase.PrepareTaskStartUseCase
 import com.aliothmoon.maameow.domain.usecase.TaskStartContext
 import com.aliothmoon.maameow.domain.usecase.TaskStartDecision
 import com.aliothmoon.maameow.domain.usecase.TaskStartMode
+import com.aliothmoon.maameow.maa.PreviewTouchDiagnostics
 import com.aliothmoon.maameow.manager.RemoteServiceManager
 import com.aliothmoon.maameow.presentation.state.BackgroundTaskState
 import com.aliothmoon.maameow.presentation.state.PreviewTouchMarker
 import com.aliothmoon.maameow.presentation.state.UiEffect
 import com.aliothmoon.maameow.remote.AppAliveStatus
+import com.aliothmoon.maameow.remote.PreviewTouchLogEntry
 import com.aliothmoon.maameow.presentation.view.panel.PanelDialogConfirmAction
 import com.aliothmoon.maameow.presentation.view.panel.PanelDialogUiState
 import com.aliothmoon.maameow.presentation.view.panel.PanelTab
@@ -65,6 +68,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -73,6 +77,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 
 class BackgroundTaskViewModel(
     val chainState: TaskChainState,
@@ -94,6 +100,7 @@ class BackgroundTaskViewModel(
 
     private companion object {
         const val GAME_ON_DISPLAY_POLL_MS = 2_000L
+        const val PREVIEW_TOUCH_LOG_POLL_MS = 500L
     }
 
     val launchSession: StateFlow<LaunchSession> = launchPipeline.session
@@ -127,6 +134,33 @@ class BackgroundTaskViewModel(
     private val _state = MutableStateFlow(BackgroundTaskState())
     val state: StateFlow<BackgroundTaskState> = _state.asStateFlow()
     val logs: StateFlow<List<LogItem>> = sessionLogger.logs
+
+    val previewTouchLogs: StateFlow<List<LogItem>> = flow {
+        var remoteLogs = emptyList<PreviewTouchLogEntry>()
+        while (true) {
+            try {
+                RemoteServiceManager.getInstanceOrNull()?.getPreviewTouchLogs()?.let { remoteLogs = it }
+            } catch (_: RemoteException) {
+                // Binder 断开时保留最近一次快照，下次轮询重新取。
+            }
+            emit(PreviewTouchDiagnostics.snapshot() to remoteLogs)
+            delay(PREVIEW_TOUCH_LOG_POLL_MS)
+        }
+    }.distinctUntilChanged()
+        .map { (appLogs, remoteLogs) ->
+            (appLogs.map { it.toLogItem(fromRemote = false) } +
+                remoteLogs.map { it.toLogItem(fromRemote = true) }).sortedBy { it.id }
+        }
+        .flowOn(Dispatchers.IO)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+
+    private fun PreviewTouchLogEntry.toLogItem(fromRemote: Boolean): LogItem = LogItem(
+        // 两个进程共用单调时钟，用最低位区分恰好同一时刻的记录。
+        id = (orderNanos shl 1) or (if (fromRemote) 1L else 0L),
+        time = Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()).toLocalDateTime(),
+        timestampMillis = timestampMillis,
+        content = "[MeowTouch] $message",
+    )
 
     private val previewSurface = PreviewSurfaceHandover()
     val previewSurfaceEpoch: StateFlow<Int> = previewSurface.surfaceEpoch

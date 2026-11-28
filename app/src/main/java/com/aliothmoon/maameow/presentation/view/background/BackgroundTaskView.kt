@@ -1,6 +1,7 @@
 package com.aliothmoon.maameow.presentation.view.background
 
 import android.app.Activity
+import android.content.ClipData
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.filled.StayCurrentPortrait
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -63,6 +65,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -99,12 +102,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.toClipEntry
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isInvisible
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aliothmoon.maameow.BuildConfig
 import com.aliothmoon.maameow.R
 import com.aliothmoon.maameow.constant.DefaultDisplayConfig
 import com.aliothmoon.maameow.data.preferences.AppSettingsManager
@@ -817,15 +823,13 @@ fun BackgroundTaskView(
                                                 ToolboxPanel(modifier = Modifier.fillMaxSize())
                                             }
 
-                                            3 -> {
-                                                val runtimeLogs by viewModel.logs.collectWhilePageVisible()
-                                                LogPanel(
-                                                    logs = runtimeLogs,
-                                                    running = isTaskActive,
-                                                    onClearLogs = { viewModel.onClearLogs() },
-                                                    onExportLogs = { showLogExportSheet = true },
-                                                )
-                                            }
+                                            3 -> BackgroundLogPanel(
+                                                viewModel = viewModel,
+                                                appSettingsManager = appSettingsManager,
+                                                visible = currentIsActivePage() && !state.isFullscreenMonitor,
+                                                running = isTaskActive,
+                                                onExportLogs = { showLogExportSheet = true },
+                                            )
                                         }
                                     }
                                 }
@@ -1060,6 +1064,64 @@ fun BackgroundTaskView(
             )
         }
 
+    }
+}
+
+@Composable
+private fun BackgroundLogPanel(
+    viewModel: BackgroundTaskViewModel,
+    appSettingsManager: AppSettingsManager,
+    visible: Boolean,
+    running: Boolean,
+    onExportLogs: () -> Unit,
+) {
+    val debugMode by appSettingsManager.debugMode.collectAsStateWithLifecycle()
+    val diagnosticsAvailable = BuildConfig.DEBUG && debugMode
+    var showTouchLogs by rememberSaveable { mutableStateOf(true) }
+    val viewingTouchLogs = diagnosticsAvailable && showTouchLogs
+    val logs = if (viewingTouchLogs) {
+        if (visible) {
+            val entries by viewModel.previewTouchLogs.collectWhilePageVisible()
+            entries
+        } else {
+            viewModel.previewTouchLogs.value
+        }
+    } else {
+        val entries by viewModel.logs.collectWhilePageVisible()
+        entries
+    }
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    key(viewingTouchLogs) {
+        LogPanel(
+            logs = logs,
+            running = running && !viewingTouchLogs,
+            onClearLogs = if (viewingTouchLogs) null else viewModel::onClearLogs,
+            onExportLogs = onExportLogs,
+            titleRes = if (viewingTouchLogs) R.string.panel_log_touch_title else R.string.panel_log_title,
+            extraActions = {
+                if (diagnosticsAvailable) {
+                    val otherTitle = if (viewingTouchLogs) R.string.panel_log_title else R.string.panel_log_touch_title
+                    TextButton(onClick = { showTouchLogs = !showTouchLogs }) {
+                        Text(stringResource(otherTitle))
+                    }
+                }
+                if (viewingTouchLogs) {
+                    IconButton(
+                        enabled = logs.isNotEmpty(),
+                        modifier = Modifier.size(36.dp),
+                        onClick = {
+                            val text = logs.joinToString("\n") { "${it.formattedTime} ${it.content}" }
+                            scope.launch {
+                                clipboard.setClipEntry(ClipData.newPlainText("MeowTouch", text).toClipEntry())
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.common_copy))
+                    }
+                }
+            },
+        )
     }
 }
 

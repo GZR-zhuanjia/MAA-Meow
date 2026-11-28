@@ -128,8 +128,10 @@ fun LogPanel(
     modifier: Modifier = Modifier,
     logs: List<LogItem>,
     running: Boolean = false,
-    onClearLogs: () -> Unit,
+    onClearLogs: (() -> Unit)?,
     onExportLogs: (() -> Unit)? = null,
+    titleRes: Int = R.string.panel_log_title,
+    extraActions: @Composable () -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     var isAutoScroll by remember { mutableStateOf(true) }
@@ -185,14 +187,15 @@ fun LogPanel(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = stringResource(R.string.panel_log_title),
+                    text = stringResource(titleRes),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
 
             CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    extraActions()
                     if (onExportLogs != null) {
                         IconButton(onClick = onExportLogs, modifier = Modifier.size(36.dp)) {
                             Icon(
@@ -202,12 +205,14 @@ fun LogPanel(
                             )
                         }
                     }
-                    IconButton(onClick = onClearLogs, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = stringResource(R.string.common_clear),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    if (onClearLogs != null) {
+                        IconButton(onClick = onClearLogs, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = stringResource(R.string.common_clear),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

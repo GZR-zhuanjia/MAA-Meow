@@ -1484,6 +1484,7 @@
 
     <!-- panel: log -->
     <string name="panel_log_title">任务日志</string>
+    <string name="panel_log_touch_title">触控诊断</string>
     <string name="panel_log_resume_auto_scroll">恢复自动滚动</string>
     <string name="panel_log_empty">暂无日志</string>
     <string name="panel_log_copied">已复制日志</string>
