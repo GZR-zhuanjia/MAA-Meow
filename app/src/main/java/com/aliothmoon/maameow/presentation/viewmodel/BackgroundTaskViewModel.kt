@@ -468,14 +468,6 @@ class BackgroundTaskViewModel(
         }
     }
 
-    fun onTouchCancel() {
-        runCatching {
-            RemoteServiceManager.getInstanceOrNull()?.touchCancel()
-        }.onFailure {
-            Timber.e(it, "touchCancel failed")
-        }
-    }
-
     fun onToggleInputBar() {
         _state.update {
             if (!it.canInjectInput) it else it.copy(isInputBarVisible = !it.isInputBarVisible)

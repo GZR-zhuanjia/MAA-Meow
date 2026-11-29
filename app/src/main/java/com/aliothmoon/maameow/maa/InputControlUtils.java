@@ -70,7 +70,7 @@ public final class InputControlUtils {
         int n = pointers.size();
         for (int i = 0; i < n; i++) {
             TouchPointerSequence.Pointer p = pointers.get(i);
-            POINTER_PROPERTIES[i].id = p.getContact();
+            POINTER_PROPERTIES[i].id = p.getPointerId();
             MotionEvent.PointerCoords coord = POINTER_COORDS[i];
             coord.x = Math.max(0, p.getX());
             coord.y = Math.max(0, p.getY());
@@ -90,7 +90,7 @@ public final class InputControlUtils {
      * reportIndex 为本次事件发生变化的手指，触控预览只上报这一根
      */
     private static boolean inject(MotionEvent event, int displayId, int mode, int reportIndex,
-                                  boolean trace) {
+                                  int contact, boolean trace) {
         try {
             if (!setDisplayId(event, displayId)) {
                 if (trace) {
@@ -108,7 +108,7 @@ public final class InputControlUtils {
             boolean ok = getManager().injectInputEvent(event, mode);
             if (trace) {
                 long callMs = SystemClock.uptimeMillis() - start;
-                logInjection(event, displayId, mode, reportIndex, start, callMs, ok);
+                logInjection(event, displayId, mode, reportIndex, contact, start, callMs, ok);
             }
             return ok;
         } finally {
@@ -117,10 +117,10 @@ public final class InputControlUtils {
     }
 
     private static void logInjection(MotionEvent event, int displayId, int mode, int reportIndex,
-                                     long start, long callMs, boolean ok) {
+                                     int contact, long start, long callMs, boolean ok) {
         String pointer = "";
         if (event.getActionMasked() != MotionEvent.ACTION_CANCEL) {
-            pointer = " contact=" + event.getPointerId(reportIndex)
+            pointer = " contact=" + contact + " pointerId=" + event.getPointerId(reportIndex)
                     + " virtual=(" + event.getX(reportIndex) + ',' + event.getY(reportIndex) + ')'
                     + " pressure=" + event.getPressure(reportIndex) + " size=" + event.getSize(reportIndex);
         }
@@ -176,7 +176,7 @@ public final class InputControlUtils {
     private static void cancelGesture(int displayId, boolean trace) {
         if (!slots.isEmpty()) {
             MotionEvent cancel = obtainEvent(slots, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, -1);
-            inject(cancel, displayId, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC, 0, trace);
+            inject(cancel, displayId, InputManager.INJECT_INPUT_EVENT_MODE_ASYNC, 0, -1, trace);
         }
         slots = Collections.emptyList();
     }
@@ -210,7 +210,7 @@ public final class InputControlUtils {
         }
         boolean ok = inject(
                 obtainEvent(pointers, now, encodeAction(masked, index), isUp ? index : -1),
-                displayId, mode, index, trace);
+                displayId, mode, index, pointers.get(index).getContact(), trace);
         // 未送达则槽位不动；之后同 contact 再按下会先整体 CANCEL 自愈
         if (ok) {
             slots = next;
@@ -219,8 +219,9 @@ public final class InputControlUtils {
     }
 
     private static synchronized boolean apply(TouchPointerSequence.Kind kind, int x, int y, int contact,
-                                              int displayId, boolean trace) {
-        TouchPointerSequence.Step step = TouchPointerSequence.INSTANCE.plan(kind, slots, contact, x, y);
+                                              int displayId, boolean fromPreview, boolean trace) {
+        TouchPointerSequence.Step step = TouchPointerSequence.INSTANCE.plan(
+                kind, slots, contact, x, y, fromPreview);
         if (!step.getOk()) {
             if (trace) {
                 PreviewTouchDiagnostics.log("plan rejected action=" + kind + " contact=" + contact
@@ -229,24 +230,31 @@ public final class InputControlUtils {
             }
             return false;
         }
+        if (step.getNoop()) {
+            if (trace) {
+                PreviewTouchDiagnostics.log("plan ignored action=" + kind + " contact=" + contact
+                        + " displayId=" + displayId + " reason=no_active_contact");
+            }
+            return true;
+        }
         return injectStep(step, displayId, trace);
     }
 
     public static boolean down(int x, int y, int contact, int displayId) {
-        return apply(TouchPointerSequence.Kind.Down, x, y, contact, displayId, false);
+        return apply(TouchPointerSequence.Kind.Down, x, y, contact, displayId, false, false);
     }
 
     public static boolean move(int x, int y, int contact, int displayId) {
-        return apply(TouchPointerSequence.Kind.Move, x, y, contact, displayId, false);
+        return apply(TouchPointerSequence.Kind.Move, x, y, contact, displayId, false, false);
     }
 
     public static boolean up(int x, int y, int contact, int displayId) {
-        return apply(TouchPointerSequence.Kind.Up, x, y, contact, displayId, false);
+        return apply(TouchPointerSequence.Kind.Up, x, y, contact, displayId, false, false);
     }
 
     public static void previewTouch(TouchPointerSequence.Kind kind, int x, int y, int contact,
                                        int displayId, boolean trace) {
-        apply(kind, x, y, contact, displayId, trace);
+        apply(kind, x, y, contact, displayId, true, trace);
     }
 
     /**

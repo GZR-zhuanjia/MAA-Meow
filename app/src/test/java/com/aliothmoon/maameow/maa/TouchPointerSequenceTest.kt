@@ -96,6 +96,41 @@ class TouchPointerSequenceTest {
     }
 
     @Test
+    fun previewContactAndAndroidPointerIdStaySeparate() {
+        val first = TouchPointerSequence.plan(Kind.Down, emptyList(), 15, 2f, 3f, fromPreview = true)
+        assertEquals(listOf(Pointer(15, 2f, 3f, pointerId = 0)), first.pointers)
+        val second = TouchPointerSequence.plan(Kind.Down, first.pointers, 14, 4f, 5f, fromPreview = true)
+        assertEquals(listOf(0, 1), second.pointers.map { it.pointerId })
+
+        val release = TouchPointerSequence.plan(Kind.Up, second.pointers, 15, 6f, 7f, fromPreview = true)
+        assertEquals(TouchPointerSequence.ACTION_POINTER_UP, release.actionMasked)
+        assertEquals(0, release.changingIndex)
+        assertEquals(Pointer(15, 6f, 7f, pointerId = 0), release.pointers[0])
+
+        val remaining = release.pointers.drop(1)
+        val move = TouchPointerSequence.plan(Kind.Move, remaining, 14, 8f, 9f, fromPreview = true)
+        assertEquals(listOf(Pointer(14, 8f, 9f, pointerId = 1)), move.pointers)
+    }
+
+    @Test
+    fun automatedContactFindsAnotherPointerIdIfPreviewAlreadyUsesIt() {
+        val preview = listOf(Pointer(15, 2f, 3f, pointerId = 0))
+        val step = TouchPointerSequence.plan(Kind.Down, preview, 0, 4f, 5f)
+
+        assertTrue(step.ok)
+        assertEquals(listOf(preview[0], Pointer(0, 4f, 5f, pointerId = 1)), step.pointers)
+    }
+
+    @Test
+    fun previewMoveAndUpWithoutDownAreNoops() {
+        for (kind in listOf(Kind.Move, Kind.Up)) {
+            val step = TouchPointerSequence.plan(kind, emptyList(), 15, 0f, 0f, fromPreview = true)
+            assertTrue(step.ok)
+            assertTrue(step.noop)
+        }
+    }
+
+    @Test
     fun outOfRangeContact_isRejected() {
         assertFalse(TouchPointerSequence.plan(Kind.Down, emptyList(), -1, 0f, 0f).ok)
         assertFalse(

@@ -933,10 +933,11 @@ fun BackgroundTaskView(
                 contentAlignment = Alignment.Center,
             ) {
                 // 触控转发仅绑在画面层，避免右上角按钮和输入栏点击穿透到虚拟屏
+                val resolution = displayResolution
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(Unit) {
+                        .pointerInput(resolution) {
                             val slots = PreviewPointerSlots()
                             try {
                                 awaitPointerEventScope {
@@ -949,7 +950,6 @@ fun BackgroundTaskView(
                                             if (!down && !up && !change.positionChangedIgnoreConsumed()) continue
 
                                             // 画面外按下忽略；拖出画面钳到边缘，保证抬起送达
-                                            val resolution = displayResolution
                                             val point = viewToVirtualDisplay(change.position, size, resolution)
                                             val (x, y) = point.offset
                                             val contact = when {
@@ -973,6 +973,7 @@ fun BackgroundTaskView(
                                                 )
                                             }
                                             if (contact < 0) continue
+                                            slots.rememberPosition(contact, x, y)
                                             when {
                                                 down -> viewModel.onTouchDown(x, y, contact)
                                                 up -> viewModel.onTouchUp(x, y, contact)
@@ -983,11 +984,16 @@ fun BackgroundTaskView(
                                     }
                                 }
                             } finally {
-                                // 预览退出时仍按着的手指由远端整体 CANCEL
-                                if (PreviewTouchDiagnostics.isEnabled(appSettingsManager.debugMode.value)) {
-                                    PreviewTouchDiagnostics.log("ui action=Cancel uptimeMs=${SystemClock.uptimeMillis()}")
+                                // 退出预览或分辨率切换时，只抬起预览仍占用的触点。
+                                slots.releaseHeld { contact, x, y ->
+                                    if (PreviewTouchDiagnostics.isEnabled(appSettingsManager.debugMode.value)) {
+                                        PreviewTouchDiagnostics.log(
+                                            "ui action=Up reason=preview_reset uptimeMs=${SystemClock.uptimeMillis()} " +
+                                                "contact=$contact virtual=($x,$y)"
+                                        )
+                                    }
+                                    viewModel.onTouchUp(x, y, contact)
                                 }
-                                viewModel.onTouchCancel()
                             }
                         },
                     contentAlignment = Alignment.Center,
@@ -1126,9 +1132,9 @@ private fun BackgroundLogPanel(
 }
 
 /** offset 已钳到边缘，inside 取原始落点 */
-private class DisplayPoint(val offset: IntOffset, val inside: Boolean)
+internal class DisplayPoint(val offset: IntOffset, val inside: Boolean)
 
-private fun viewToVirtualDisplay(
+internal fun viewToVirtualDisplay(
     view: Offset,
     viewSize: IntSize,
     display: DefaultDisplayConfig.Resolution,
@@ -1138,12 +1144,14 @@ private fun viewToVirtualDisplay(
     val scale = minOf(viewSize.width / bufferW, viewSize.height / bufferH)
     val offsetX = (viewSize.width - bufferW * scale) / 2f
     val offsetY = (viewSize.height - bufferH * scale) / 2f
-    val vx = ((view.x - offsetX) / scale).toInt()
-    val vy = ((view.y - offsetY) / scale).toInt()
-    val inside = vx in 0 until display.width && vy in 0 until display.height
+    val vx = (view.x - offsetX) / scale
+    val vy = (view.y - offsetY) / scale
     return DisplayPoint(
-        IntOffset(vx.coerceIn(0, display.width - 1), vy.coerceIn(0, display.height - 1)),
-        inside,
+        offset = IntOffset(
+            vx.toInt().coerceIn(0, display.width - 1),
+            vy.toInt().coerceIn(0, display.height - 1),
+        ),
+        inside = vx >= 0f && vx < display.width && vy >= 0f && vy < display.height,
     )
 }
 

@@ -43,14 +43,14 @@ interface RemoteService {
 
     void stopVirtualDisplay() = 15;
 
-    // contact: 手指 id 0..15，与 MotionEvent pointer id 一致
+    // contact: 预览触点编号 0..15，MotionEvent pointer id 由远端分配
     oneway void touchDown(int x, int y, int contact) = 17;
 
     oneway void touchMove(int x, int y, int contact) = 18;
 
     oneway void touchUp(int x, int y, int contact) = 19;
 
-    // 整体取消当前手势，预览退出时仍按着的手指由远端释放
+    // 兼容仍使用整体取消的客户端
     oneway void touchCancel() = 42;
 
     // 后台模式游戏实时帧率，未监控返回 -1

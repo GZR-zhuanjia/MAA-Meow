@@ -23,6 +23,7 @@ object TouchPointerSequence {
         val contact: Int,
         val x: Float,
         val y: Float,
+        val pointerId: Int = contact,
     )
 
     data class Step(
@@ -31,6 +32,7 @@ object TouchPointerSequence {
         val changingIndex: Int = 0,
         val pointers: List<Pointer> = emptyList(),
         val cancelFirst: Boolean = false,
+        val noop: Boolean = false,
     )
 
     fun plan(
@@ -39,47 +41,50 @@ object TouchPointerSequence {
         contact: Int,
         x: Float,
         y: Float,
+        fromPreview: Boolean = false,
     ): Step {
         if (contact !in 0..<MAX_CONTACTS) return Step(ok = false)
         val idx = current.indexOfFirst { it.contact == contact }
-        val nextPointer = Pointer(contact, x, y)
+        // 预览的 DOWN 若未送达，后续 MOVE / UP 不构造新的触点。
+        if (kind != Kind.Down && idx < 0) return Step(ok = fromPreview, noop = fromPreview)
+
+        val startsGesture = kind == Kind.Down && (idx >= 0 || current.isEmpty())
+        val pointerId = when {
+            startsGesture -> if (fromPreview) 0 else contact
+            idx >= 0 -> current[idx].pointerId
+            current.size >= MAX_CONTACTS -> return Step(ok = false)
+            !fromPreview && current.none { it.pointerId == contact } -> contact
+            else -> (0..<MAX_CONTACTS).firstOrNull { id -> current.none { it.pointerId == id } }
+                ?: return Step(ok = false)
+        }
+        val nextPointer = Pointer(contact, x, y, pointerId)
+
         return when (kind) {
-            Kind.Down -> when {
+            Kind.Down -> if (startsGesture) {
                 // 同一手指重复按下：上一序列未正常结束，先整体 CANCEL 再开新手势
-                idx >= 0 -> Step(
+                Step(
                     ok = true,
                     actionMasked = ACTION_DOWN,
                     pointers = listOf(nextPointer),
-                    cancelFirst = true,
+                    cancelFirst = idx >= 0,
                 )
-
-                current.isEmpty() -> Step(
+            } else {
+                val next = current + nextPointer
+                Step(
                     ok = true,
-                    actionMasked = ACTION_DOWN,
-                    pointers = listOf(nextPointer),
+                    actionMasked = ACTION_POINTER_DOWN,
+                    changingIndex = next.lastIndex,
+                    pointers = next,
                 )
-
-                current.size >= MAX_CONTACTS -> Step(ok = false)
-                else -> {
-                    val next = current + nextPointer
-                    Step(
-                        ok = true,
-                        actionMasked = ACTION_POINTER_DOWN,
-                        changingIndex = next.lastIndex,
-                        pointers = next,
-                    )
-                }
             }
 
             Kind.Move -> {
-                if (idx < 0) return Step(ok = false)
                 val next = current.toMutableList()
                 next[idx] = nextPointer
                 Step(ok = true, actionMasked = ACTION_MOVE, changingIndex = idx, pointers = next)
             }
 
             Kind.Up -> {
-                if (idx < 0) return Step(ok = false)
                 val next = current.toMutableList()
                 next[idx] = nextPointer
                 if (current.size == 1) {
